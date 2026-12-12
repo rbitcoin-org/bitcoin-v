@@ -1,0 +1,74 @@
+# Temporary: rerun only the jobs that failed on bitcoin-v/bitcoin#75
+# (lint, iwyu) and test ancestor commits, on GitHub-hosted runners. Not for merging.
+name: tmp failed jobs
+on:
+  push:
+    branches: ['tmp/**']
+defaults:
+  run:
+    shell: bash
+env:
+  CI_FAILFAST_TEST_LEAVE_DANGLING: 1
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CONTAINER_NAME: "bitcoin-linter"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/configure-docker
+        with:
+          provider: gha
+      - run: |
+          git config user.email "ci@example.com"
+          git config user.name "CI"
+          # Lint the tier tip, not this temporary commit.
+          git checkout HEAD~
+          git worktree add ../lint-worktree HEAD
+          ../lint-worktree/ci/lint.py
+  iwyu:
+    name: iwyu
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      DANGER_CI_ON_HOST_FOLDERS: 1
+      FILE_ENV: ./ci/test/00_setup_env_native_iwyu.sh
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/configure-environment
+      - uses: ./.github/actions/cache/restore
+        with:
+          provider: gha
+      - uses: ./.github/actions/configure-docker
+        with:
+          provider: gha
+      - uses: ./.github/actions/clear-files
+      - run: ./ci/test_run_all.sh
+  test-each-commit:
+    name: test ancestor commits
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    env:
+      TEST_RUNNER_PORT_MIN: "14000"
+      # The libbkcurves subtree merge: like #75, check only the commits after it.
+      TEST_BASE: d487886830c8c7491f942c715f3ecf295897db5c
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - run: |
+          git config user.email "ci@example.com"
+          git config user.name "CI"
+          # HEAD is this temporary commit and HEAD~ the tier tip, which the
+          # other CI jobs test; check every commit before it, as #74 does.
+          git checkout HEAD~2
+      - run: |
+          sudo apt-get update --error-on=any
+          sudo apt-get install clang mold ccache build-essential cmake ninja-build pkgconf python3-zmq libboost-dev libsqlite3-dev systemtap-sdt-dev libzmq3-dev qt6-base-dev qt6-tools-dev qt6-l10n-tools libqrencode-dev capnproto libcapnp-dev -y
+          sudo pip3 install --break-system-packages pycapnp
+      - name: Compile and run tests
+        run: git rebase --exec "python3 ./.github/ci-test-each-commit-exec.py && git reset --hard" "$TEST_BASE"
